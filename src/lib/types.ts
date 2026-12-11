@@ -27,6 +27,8 @@ export type PublicJournalEntry = {
   authorName: string;
   body: string;
   createdAt: string;
+  missionId: string | null;
+  missionTitle: string | null;
 };
 
 export type GameState = {

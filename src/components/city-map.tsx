@@ -16,7 +16,7 @@ export type MapPin = {
   done?: boolean;
 };
 
-export function CityMap({ pins, onSelect }: { pins: MapPin[]; onSelect?: (id: string) => void }) {
+export function CityMap({ pins, onSelect, focusId }: { pins: MapPin[]; onSelect?: (id: string) => void; focusId?: string | null }) {
   const d = RIVER.map(([lat, lng], index) => {
     const point = project(lat, lng);
     return (index === 0 ? "M " : "L ") + point.x.toFixed(2) + " " + point.y.toFixed(2);
@@ -32,7 +32,7 @@ export function CityMap({ pins, onSelect }: { pins: MapPin[]; onSelect?: (id: st
       <span className="ns-geo ns-geo-north">É</span>
       {pins.map((pin) => {
         const point = project(pin.lat, pin.lng);
-        const className = pin.done ? "ns-pin is-done" : "ns-pin";
+        const className = "ns-pin" + (pin.done ? " is-done" : "") + (focusId === pin.id ? " is-focus" : "");
         const style = { left: point.x + "%", top: point.y + "%" };
         if (!onSelect) return <span key={pin.id} className={className} style={style} title={pin.name} />;
         return (

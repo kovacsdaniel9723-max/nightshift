@@ -93,6 +93,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   gap: 8px; border: 1px solid #4b2d49; border-radius: 9px; background: #271c30; color: #ff8fc6;
   padding: 0 13px; height: 38px; font-size: 13px; font-weight: 700;
 }
+.bell i { position: absolute; right: 8px; top: 8px; width: 7px; height: 7px; background: var(--pink); border-radius: 50%; }
 .mobile-brand, .mobile-nav { display: none; }
 main { max-width: 1530px; margin: auto; padding: 28px 34px 40px; }
 .hero {
@@ -120,6 +121,14 @@ h1 span { color: var(--pink); }
 }
 .primary:disabled { opacity: .55; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; margin-top: 18px; }
+.level-line { margin-top: 14px; display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+.xp-bar { height: 8px; border-radius: 99px; background: #282838; overflow: hidden; }
+.xp-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--pink), var(--amber)); }
+.ios-steps { margin: 0; padding-left: 18px; color: #c3bdd1; display: grid; gap: 8px; }
+.notice-list { display: grid; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+.notice-list li { padding: 10px 12px; border-radius: 10px; background: #262035; border: 1px solid #503047; }
+.detail-meta { display: grid; gap: 8px; margin: 12px 0; color: #c3bdd1; }
+.detail-meta span { display: flex; gap: 8px; align-items: center; }
 .stat {
   --accent: var(--pink); --tint: #332035;
   display: flex; align-items: center; text-align: left; gap: 13px; padding: 15px;
@@ -139,7 +148,7 @@ h2 { font-size: 27px; line-height: 1; letter-spacing: .015em; }
 .filters button { padding: 6px 11px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); font-weight: 700; font-size: 13px; }
 .filters button.selected { border-color: #503047; color: var(--pink); background: #2c1d32; }
 .mission-list, .journal-list { display: grid; gap: 10px; }
-.mission {
+.mission { cursor: pointer;
   --accent: var(--pink); --tint: #342036;
   position: relative; display: block; width: 100%; padding: 14px 14px 12px 15px;
   border: 1px solid var(--stroke); border-radius: 11px; background: var(--surface); text-align: left; overflow: hidden;
@@ -215,13 +224,15 @@ dialog::backdrop { background: #090811b8; }
   box-shadow: 0 0 0 4px rgba(255, 89, 167, .2), 0 0 12px rgba(255, 89, 167, .8);
 }
 .ns-pin.is-done { background: var(--amber); box-shadow: 0 0 0 4px rgba(249, 186, 108, .2); }
+.ns-pin.is-focus { outline: 2px solid var(--cyan); outline-offset: 4px; }
 .journal-block { margin-top: 22px; }
 .journal-entry { padding-top: 8px; border-top: 1px solid var(--stroke); display: grid; gap: 4px; }
 .journal-entry p { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-body[data-view="map"] .dashboard, body[data-view="history"] .dashboard { display: block; margin-top: 0; }
-body[data-view="map"] :is(.hero, .stats, .mission-section, #map-open),
-body[data-view="history"] :is(.hero, .stats, .map-section, .filters) { display: none; }
+body[data-view="map"] .dashboard, body[data-view="history"] .dashboard, body[data-view="results"] .dashboard { display: block; margin-top: 0; }
+body[data-view="map"] :is(.hero, .stats, .level-line, .mission-section, #map-open),
+body[data-view="history"] :is(.hero, .map-section, .filters),
+body[data-view="results"] :is(.hero, .map-section, .filters) { display: none; }
 body[data-view="map"] .map { height: min(68vh, 750px); }
 
 @media (max-width: 1100px) {

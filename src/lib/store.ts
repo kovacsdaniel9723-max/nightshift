@@ -247,6 +247,8 @@ export async function getState(db: Db, code: string, playerId: string): Promise<
         authorName: String(entry.display_name),
         body: String(entry.body),
         createdAt: toIso(entry.created_at),
+        missionId: null,
+        missionTitle: null,
       })),
     };
   });

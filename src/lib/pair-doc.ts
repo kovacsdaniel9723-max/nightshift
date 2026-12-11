@@ -20,7 +20,7 @@ export type PairSurprise = {
   acceptedAt: string | null;
 };
 
-export type PairJournal = { id: string; playerId: string; body: string; at: string };
+export type PairJournal = { id: string; playerId: string; body: string; at: string; missionId?: string | null };
 
 export type PairDoc = {
   v: number;
@@ -125,15 +125,23 @@ export function surpriseDoc(doc: PairDoc, playerId: string, placeKey: string, no
   return { ...doc, v: doc.v + 1, surprises: doc.surprises.concat(surprise) };
 }
 
-export function journalDoc(doc: PairDoc, playerId: string, text: unknown, id: string, at: string): PairDoc {
+export function journalDoc(
+  doc: PairDoc,
+  playerId: string,
+  text: unknown,
+  id: string,
+  at: string,
+  missionId?: string | null,
+): PairDoc {
   if (!doc.players.some((player) => player.id === playerId)) throw new GameError(401, "Ismeretlen munkamenet.");
   const extra = readOptionalNote(text, 400);
   if (!extra.ok || !extra.value) throw new GameError(400, "Ezt a szöveget nem tudom eltenni.");
   if (doc.journal.length >= 80) throw new GameError(409, "A napló megtelt.");
+  const linked = missionId && knownMission(doc, missionId) ? missionId : null;
   return {
     ...doc,
     v: doc.v + 1,
-    journal: [{ id, playerId, body: extra.value, at }].concat(doc.journal),
+    journal: [{ id, playerId, body: extra.value, at, missionId: linked }, ...doc.journal],
   };
 }
 
@@ -243,11 +251,17 @@ export function viewDoc(doc: PairDoc, playerId: string, inviteCode: string): Gam
       acceptedSurprises: doc.surprises.filter((mission) => mission.acceptedAt).length,
       level: level.level,
     }),
-    journal: doc.journal.map((entry) => ({
-      id: entry.id,
-      authorName: names.get(entry.playerId) ?? "",
-      body: entry.body,
-      createdAt: entry.at,
-    })),
+    journal: doc.journal.map((entry) => {
+      const linked = entry.missionId ? missions.find((mission) => mission.id === entry.missionId) : undefined;
+      const hidden = linked?.sealed === true;
+      return {
+        id: entry.id,
+        authorName: names.get(entry.playerId) ?? "",
+        body: entry.body,
+        createdAt: entry.at,
+        missionId: hidden ? null : entry.missionId ?? null,
+        missionTitle: hidden ? null : linked?.title ?? null,
+      };
+    }),
   };
 }
