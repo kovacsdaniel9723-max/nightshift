@@ -3,6 +3,9 @@ import type { PublicAchievement } from "./types";
 const LEVEL_NAMES = ["Alkonypár", "Utcai őrség", "Hídlámpa", "Tetőpont", "Éjjeliőr", "Városfény", "Hajnal"];
 const INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+export const MAX_TASK_LENGTH = 240;
+export const MAX_PLACE_LENGTH = 60;
+
 const BOUNDS = { south: 47.475, north: 47.545, west: 19.02, east: 19.095 };
 
 export type LevelProgress = {
@@ -103,11 +106,13 @@ export function readOptionalNote(input: unknown, max: number): { ok: true; value
 export function computeAchievements(input: {
   playerCount: number;
   completedSlugs: string[];
+  completedPlaceKeys?: string[];
   journalCount: number;
   acceptedSurprises: number;
   level: number;
 }): PublicAchievement[] {
   const done = new Set(input.completedSlugs);
+  const visited = new Set([...done, ...(input.completedPlaceKeys ?? [])]);
   const defs: { id: string; title: string; body: string; unlocked: boolean }[] = [
     {
       id: "kettesben",
@@ -125,19 +130,19 @@ export function computeAchievements(input: {
       id: "hidfo",
       title: "Hídfő",
       body: "Átmentetek a Lánchídon.",
-      unlocked: done.has("lanchid"),
+      unlocked: visited.has("lanchid"),
     },
     {
       id: "romok",
       title: "Romok között",
       body: "Voltatok egy romkocsmában.",
-      unlocked: done.has("romkocsma"),
+      unlocked: visited.has("romkocsma"),
     },
     {
       id: "hegyteto",
       title: "Hegytető",
       body: "Fent voltatok a Gellért-hegyen.",
-      unlocked: done.has("gellert"),
+      unlocked: visited.has("gellert"),
     },
     {
       id: "naplo",

@@ -9,6 +9,7 @@ export type PublicMission = {
   lng: number | null;
   xpReward: number | null;
   authorName: string | null;
+  isMine: boolean;
   accepted: boolean;
   youMarked: boolean;
   partnerMarked: boolean;

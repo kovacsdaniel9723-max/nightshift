@@ -1,7 +1,16 @@
-import { NIGHT_MISSIONS, SURPRISE_PLACES } from "./catalog";
 import { GameError } from "./errors";
-import { cleanName, cleanNote, computeAchievements, levelFromXp, missionVisibility, readOptionalNote, shouldAward } from "./game";
+import {
+  cleanName, cleanNote, computeAchievements, levelFromXp, MAX_PLACE_LENGTH, MAX_TASK_LENGTH,
+  missionVisibility, readOptionalNote, shouldAward,
+} from "./game";
+import { findPlace } from "./places";
 import type { GameState, PublicMission } from "./types";
+
+// Keep XP earned before the built-in missions were removed.
+const LEGACY_REWARDS = new Map([
+  ["bazilika", 30], ["romkocsma", 45], ["parlament", 40], ["lanchid", 40],
+  ["halaszbastya", 50], ["var", 45], ["gellert", 60], ["szabadsaghid", 35], ["margitsziget", 50],
+]);
 
 export type PairPlayer = { id: string; name: string; at: string };
 
@@ -52,28 +61,27 @@ export function joinDoc(doc: PairDoc, name: string, playerId: string, at: string
   };
 }
 
-function rewardOf(doc: PairDoc, missionId: string): number {
-  const seed = NIGHT_MISSIONS.find((mission) => mission.slug === missionId);
-  if (seed) return seed.xp;
-  return doc.surprises.find((mission) => mission.id === missionId)?.xp ?? 0;
-}
-
-function knownMission(doc: PairDoc, missionId: string): boolean {
-  return NIGHT_MISSIONS.some((mission) => mission.slug === missionId) || doc.surprises.some((mission) => mission.id === missionId);
-}
-
 export function sharedXp(doc: PairDoc): { xp: number; awarded: string[] } {
   const players = doc.players.map((player) => player.id);
   const awarded: string[] = [];
   let xp = 0;
-  const ids = NIGHT_MISSIONS.map((mission) => mission.slug).concat(doc.surprises.map((mission) => mission.id));
-  for (const missionId of ids) {
-    const who = new Set(
-      doc.marks.filter((mark) => mark.missionId === missionId && players.includes(mark.playerId)).map((mark) => mark.playerId),
-    );
+  const marks = new Map<string, Set<string>>();
+  for (const mark of doc.marks) {
+    if (!players.includes(mark.playerId)) continue;
+    const who = marks.get(mark.missionId) ?? new Set<string>();
+    who.add(mark.playerId);
+    marks.set(mark.missionId, who);
+  }
+  const rewards = new Map(LEGACY_REWARDS);
+  for (const mission of doc.surprises) {
+    if (mission.acceptedAt) rewards.set(mission.id, mission.xp);
+  }
+  for (const [missionId, who] of marks) {
+    const reward = rewards.get(missionId);
+    if (reward == null) continue;
     if (shouldAward(players.length, who.size, false)) {
       awarded.push(missionId);
-      xp += rewardOf(doc, missionId);
+      xp += reward;
     }
   }
   return { xp, awarded };
@@ -81,9 +89,9 @@ export function sharedXp(doc: PairDoc): { xp: number; awarded: string[] } {
 
 export function markDoc(doc: PairDoc, playerId: string, missionId: string): PairDoc {
   if (!doc.players.some((player) => player.id === playerId)) throw new GameError(401, "Ismeretlen munkamenet.");
-  if (!knownMission(doc, missionId)) throw new GameError(404, "Nincs ilyen küldetés.");
   const surprise = doc.surprises.find((mission) => mission.id === missionId);
-  if (surprise && !surprise.acceptedAt) throw new GameError(409, "Ez a küldetés még rejtett.");
+  if (!surprise) throw new GameError(404, "Nincs ilyen küldetés.");
+  if (!surprise.acceptedAt) throw new GameError(409, "Ez a küldetés még rejtett.");
   if (doc.marks.some((mark) => mark.missionId === missionId && mark.playerId === playerId)) return doc;
   return { ...doc, v: doc.v + 1, marks: doc.marks.concat({ missionId, playerId }) };
 }
@@ -101,30 +109,23 @@ export function acceptDoc(doc: PairDoc, playerId: string, missionId: string, at:
   };
 }
 
-function matchPlace(name: string): { key: string; lat: number; lng: number } | null {
-  const needle = name.trim().toLowerCase();
-  const known = [
-    ...SURPRISE_PLACES.map((place) => ({ key: place.key, placeName: place.placeName, lat: place.lat, lng: place.lng })),
-    ...NIGHT_MISSIONS.map((place) => ({ key: place.slug, placeName: place.placeName, lat: place.lat, lng: place.lng })),
-  ];
-  return known.find((place) => place.placeName.toLowerCase() === needle) ?? null;
-}
-
 export function surpriseDoc(doc: PairDoc, playerId: string, task: unknown, placeText: unknown, id: string): PairDoc {
   if (!doc.players.some((player) => player.id === playerId)) throw new GameError(401, "Ismeretlen munkamenet.");
-  const body = cleanNote(task, 240);
-  if (!body) throw new GameError(400, "Írd be a feladatot.");
-  const placeRaw = readOptionalNote(placeText, 60);
-  if (!placeRaw.ok) throw new GameError(400, "A hely túl hosszú.");
+  if (doc.surprises.some((mission) => mission.id === id && mission.authorId === playerId)) return doc;
+  const body = cleanNote(task, MAX_TASK_LENGTH);
+  if (!body) throw new GameError(400, "Írj be egy feladatot legfeljebb 240 karakterben.");
+  const placeRaw = readOptionalNote(placeText, MAX_PLACE_LENGTH);
+  if (!placeRaw.ok) throw new GameError(400, "A helyszín legfeljebb 60 karakter lehet.");
   const open = doc.surprises.filter((mission) => !mission.acceptedAt).length;
   if (open >= 8) throw new GameError(409, "Egyszerre nyolc rejtett meglepetés lehet.");
-  const matched = placeRaw.value ? matchPlace(placeRaw.value) : null;
-  const title = body.length <= 48 ? body : body.slice(0, 45).trimEnd() + "…";
+  const matched = placeRaw.value ? findPlace(placeRaw.value) : null;
+  const letters = Array.from(body);
+  const title = letters.length <= 48 ? body : letters.slice(0, 45).join("").trimEnd() + "…";
   const surprise: PairSurprise = {
     id,
     placeKey: matched?.key ?? null,
     title,
-    placeName: placeRaw.value,
+    placeName: matched?.placeName ?? placeRaw.value,
     body,
     lat: matched?.lat ?? null,
     lng: matched?.lng ?? null,
@@ -144,10 +145,13 @@ export function journalDoc(
   missionId?: string | null,
 ): PairDoc {
   if (!doc.players.some((player) => player.id === playerId)) throw new GameError(401, "Ismeretlen munkamenet.");
+  if (doc.journal.some((entry) => entry.id === id && entry.playerId === playerId)) return doc;
   const extra = readOptionalNote(text, 400);
   if (!extra.ok || !extra.value) throw new GameError(400, "Ezt a szöveget nem tudom eltenni.");
   if (doc.journal.length >= 80) throw new GameError(409, "A napló megtelt.");
-  const linked = missionId && knownMission(doc, missionId) ? missionId : null;
+  const linked = doc.surprises.find((mission) =>
+    mission.id === missionId && (mission.acceptedAt || mission.authorId === playerId),
+  )?.id ?? null;
   return {
     ...doc,
     v: doc.v + 1,
@@ -198,36 +202,17 @@ export function mergeDocs(left: PairDoc, right: PairDoc): PairDoc {
 
 export function viewDoc(doc: PairDoc, playerId: string, inviteCode: string): GameState {
   const progress = sharedXp(doc);
+  const awarded = new Set(progress.awarded);
   const level = levelFromXp(progress.xp);
   const names = new Map(doc.players.map((player) => [player.id, player.name]));
   const missions: PublicMission[] = [];
-  for (const mission of NIGHT_MISSIONS) {
-    const youMarked = doc.marks.some((mark) => mark.missionId === mission.slug && mark.playerId === playerId);
-    const partnerMarked = doc.marks.some((mark) => mark.missionId === mission.slug && mark.playerId !== playerId);
-    missions.push({
-      id: mission.slug,
-      sealed: false,
-      isSurprise: false,
-      title: mission.title,
-      placeName: mission.placeName,
-      body: mission.body,
-      lat: mission.lat,
-      lng: mission.lng,
-      xpReward: mission.xp,
-      authorName: null,
-      accepted: true,
-      youMarked,
-      partnerMarked,
-      complete: progress.awarded.includes(mission.slug),
-    });
-  }
-  for (const surprise of doc.surprises) {
+  for (const surprise of doc.surprises.slice().reverse()) {
     const sealed = missionVisibility(
       { isSurprise: true, accepted: surprise.acceptedAt != null, authorId: surprise.authorId },
       playerId,
     ) === "sealed";
     const youMarked = doc.marks.some((mark) => mark.missionId === surprise.id && mark.playerId === playerId);
-    const partnerMarked = doc.marks.some((mark) => mark.missionId === surprise.id && mark.playerId !== playerId);
+    const partnerMarked = doc.marks.some((mark) => mark.missionId === surprise.id && mark.playerId !== playerId && names.has(mark.playerId));
     missions.push({
       id: surprise.id,
       sealed,
@@ -239,10 +224,11 @@ export function viewDoc(doc: PairDoc, playerId: string, inviteCode: string): Gam
       lng: sealed ? null : surprise.lng,
       xpReward: sealed ? null : surprise.xp,
       authorName: names.get(surprise.authorId) ?? null,
+      isMine: surprise.authorId === playerId,
       accepted: surprise.acceptedAt != null,
       youMarked: sealed ? false : youMarked,
       partnerMarked: sealed ? false : partnerMarked,
-      complete: sealed ? false : progress.awarded.includes(surprise.id),
+      complete: !sealed && awarded.has(surprise.id),
     });
   }
   return {
@@ -257,6 +243,7 @@ export function viewDoc(doc: PairDoc, playerId: string, inviteCode: string): Gam
     achievements: computeAchievements({
       playerCount: doc.players.length,
       completedSlugs: progress.awarded,
+      completedPlaceKeys: doc.surprises.flatMap((mission) => mission.placeKey && awarded.has(mission.id) ? [mission.placeKey] : []),
       journalCount: doc.journal.length,
       acceptedSurprises: doc.surprises.filter((mission) => mission.acceptedAt).length,
       level: level.level,

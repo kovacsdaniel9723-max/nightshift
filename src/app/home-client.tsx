@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { CityMap } from "@/components/city-map";
 import { Icon } from "@/components/icon";
-import { NIGHT_MISSIONS, SURPRISE_PLACES } from "@/lib/catalog";
+import { MissionForm } from "@/components/mission-form";
 import { GameError } from "@/lib/errors";
 import {
   acceptShared,
@@ -79,6 +79,8 @@ export function HomeClient() {
   const [alerts, setAlerts] = useState<string[]>([]);
   const [journalMission, setJournalMission] = useState("");
   const lock = useRef(false);
+  const actionVersion = useRef(0);
+  const draftId = useRef<string | null>(null);
   const retryRef = useRef<(() => Promise<void>) | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -134,7 +136,10 @@ export function HomeClient() {
     let cancel = false;
     const timer = window.setInterval(() => {
       if (cancel || lock.current || document.hidden) return;
-      void loadShared(session.inviteCode, session.playerId).then((next) => { if (!cancel) setState(next); }).catch(() => undefined);
+      const version = actionVersion.current;
+      void loadShared(session.inviteCode, session.playerId).then((next) => {
+        if (!cancel && version === actionVersion.current) setState(next);
+      }).catch(() => undefined);
     }, 8000);
     return () => { cancel = true; window.clearInterval(timer); };
   }, [session]);
@@ -170,6 +175,7 @@ export function HomeClient() {
   async function run(action: () => Promise<void>) {
     if (lock.current) return false;
     retryRef.current = action;
+    actionVersion.current += 1;
     lock.current = true;
     setError("");
     setPending(true);
@@ -188,31 +194,15 @@ export function HomeClient() {
 
   const you = state?.players.find((player) => player.isYou);
   const other = state?.players.find((player) => !player.isYou);
-  const missions = state?.missions ?? NIGHT_MISSIONS.map((mission) => ({
-    id: mission.slug,
-    sealed: false,
-    isSurprise: false,
-    title: mission.title,
-    placeName: mission.placeName,
-    body: mission.body,
-    lat: mission.lat,
-    lng: mission.lng,
-    xpReward: mission.xp,
-    authorName: null,
-    accepted: true,
-    youMarked: false,
-    partnerMarked: false,
-    complete: false,
-  }));
-  const activeCount = state ? missions.filter((mission) => !mission.complete && !mission.sealed).length : missions.length;
-  const doneCount = state ? missions.filter((mission) => mission.complete).length : 0;
+  const missions = state?.missions ?? [];
+  const activeCount = missions.filter((mission) => !mission.complete).length;
+  const doneCount = missions.filter((mission) => mission.complete).length;
   const xp = state?.xp ?? 0;
   const visible = missions.filter((mission) => {
     if (screen === "history" || filter === "done") return mission.complete;
-    if (!state) return filter === "all";
     if (mission.complete) return false;
-    if (filter === "received") return mission.isSurprise && mission.authorName !== you?.displayName;
-    if (filter === "sent") return mission.isSurprise && mission.authorName === you?.displayName;
+    if (filter === "received") return !mission.isMine;
+    if (filter === "sent") return mission.isMine;
     return true;
   });
   const ordered = here ? nearestFirst(visible, here.lat, here.lng) : visible;
@@ -223,7 +213,30 @@ export function HomeClient() {
   });
 
   function openNew() {
-    setPanel("new");
+    setPanel(session ? "new" : "pair");
+  }
+
+  function editDraft(set: (value: string) => void, value: string) {
+    if (draftId.current) {
+      draftId.current = null;
+      retryRef.current = null;
+      setError("");
+    }
+    set(value);
+  }
+
+  function sendMission() {
+    if (!session || lock.current || !task.trim()) return;
+    const id = draftId.current ??= crypto.randomUUID();
+    void run(async () => {
+      setState(await surpriseShared(session.inviteCode, session.playerId, task, placeText, id));
+      draftId.current = null;
+      setTask("");
+      setPlaceText("");
+      setScreen("missions");
+      setFilter("all");
+      setPanel(null);
+    });
   }
 
   function showOnMap(id: string) {
@@ -301,7 +314,7 @@ export function HomeClient() {
           <div className="city-status"><span className="live-dot" /><span><strong>Budapest</strong><small>{clock}</small></span><Icon name="map-pin" /></div>
           <div className="profile">
             <span className="avatar">{(you?.displayName || "N").slice(0, 1).toUpperCase()}</span>
-            <span><strong>{you?.displayName || "Nightshift"}</strong><small>{session ? "Küldetésnapló" : "Mintaküldetések"}</small></span>
+            <span><strong>{you?.displayName || "Nightshift"}</strong><small>Küldetésnapló</small></span>
           </div>
           <a className="install-link" href={SITE_URL} onClick={openInstall}>mobil app letöltése</a>
         </div>
@@ -406,15 +419,18 @@ export function HomeClient() {
                 </>
               ) : (
                 <div className="mission-list">
-                  {ordered.length === 0 ? <div className="empty">Ebben a nézetben még nincs küldetés.</div> : null}
+                  {ordered.length === 0 ? (
+                    <div className="empty">{session && !state
+                      ? (error ? "A küldetéseket most nem sikerült betölteni." : "Küldetések betöltése…")
+                      : "Még nincs küldetés ebben a nézetben."}</div>
+                  ) : null}
                   {ordered.map((mission, index) => (
                     <MissionCard
                       key={mission.id}
                       mission={mission}
                       tone={tones[index % tones.length]}
-                      paired={Boolean(session)}
                       pending={pending}
-                      onOpen={() => { if (!session) setPanel("pair"); else { setSelectedId(mission.id); setPanel("detail"); } }}
+                      onOpen={() => { setSelectedId(mission.id); setPanel("detail"); }}
                       onAccept={() => { if (!session) return; void run(async () => setState(await acceptShared(session.inviteCode, session.playerId, mission.id))); }}
                       onMark={() => { if (!session) return; void run(async () => setState(await markShared(session.inviteCode, session.playerId, mission.id))); }}
                     />
@@ -456,10 +472,10 @@ export function HomeClient() {
         <button className={screen === "history" ? "active" : ""} type="button" onClick={() => setScreen("history")}><Icon name="history" />Előzmények</button>
         <button type="button" onClick={() => setPanel("pair")}><Icon name="users" />Csapat</button>
       </nav>
-      <dialog ref={dialogRef} onClose={() => setPanel(null)}>
+      <dialog ref={dialogRef} onClose={() => setPanel(null)} aria-labelledby="dialog-title">
         <div id="dialog-body">
           <div className="dialog-head">
-            <h2 className="dialog-title">{panel === "new" ? "ÚJ KÜLDETÉS" : panel === "detail" ? "KÜLDETÉS" : panel === "install" ? "TELEFONRA" : panel === "bell" ? "ÉRTESÍTÉSEK" : "TELEFON PÁROSÍTÁSA"}</h2>
+            <h2 id="dialog-title" className="dialog-title">{panel === "new" ? "ÚJ KÜLDETÉS" : panel === "detail" ? "KÜLDETÉS" : panel === "install" ? "TELEFONRA" : panel === "bell" ? "ÉRTESÍTÉSEK" : "TELEFON PÁROSÍTÁSA"}</h2>
             <button className="icon-btn" type="button" aria-label="Bezárás" onClick={() => setPanel(null)}><Icon name="x" /></button>
           </div>
           {panel === "pair" && !session ? (
@@ -497,16 +513,19 @@ export function HomeClient() {
               </form>
             </>
           ) : null}
-          {panel === "pair" && session && state ? (
+          {panel === "pair" && session ? (
             <>
               <p className="dialog-copy">A másik telefonon nyisd meg ugyanezt az appot, és add meg a kódot.</p>
-              <div className="pair-code">{state.inviteCode}</div>
+              <div className="pair-code">{session.inviteCode}</div>
               <div className="form-actions">
-                <button className="primary" type="button" onClick={() => { void shareInvite(state.inviteCode); }}><Icon name="link" /> {copied ? "Link másolva" : "Meghívó link"}</button>
-                <button className="secondary" type="button" onClick={() => { void navigator.clipboard.writeText(state.inviteCode).then(() => setCopied(true)); }}><Icon name="copy" /> Kód másolása</button>
-                <button className="secondary" type="button" onClick={() => {
+                <button className="primary" type="button" onClick={() => { void shareInvite(session.inviteCode); }}><Icon name="link" /> {copied ? "Link másolva" : "Meghívó link"}</button>
+                <button className="secondary" type="button" onClick={() => { void navigator.clipboard.writeText(session.inviteCode).then(() => setCopied(true)); }}><Icon name="copy" /> Kód másolása</button>
+                <button className="secondary" type="button" disabled={pending} onClick={() => {
                   if (!armLeave) { setArmLeave(true); return; }
                   localStorage.removeItem(SESSION_KEY);
+                  retryRef.current = null;
+                  draftId.current = null;
+                  setError("");
                   setSession(null);
                   setState(null);
                   setArmLeave(false);
@@ -515,60 +534,24 @@ export function HomeClient() {
               </div>
             </>
           ) : null}
-          {panel === "new" && !session ? (
-            <>
-              <p className="dialog-copy">Egy rejtett küldetést a párod kap meg. Előbb kösd össze a két telefont.</p>
-              <form className="form-grid" onSubmit={(event: FormEvent<HTMLFormElement>) => {
-                event.preventDefault();
-                const name = String(new FormData(event.currentTarget).get("displayName") ?? "");
-                void run(async () => {
-                  const data = await createSharedPair(name);
-                  const next = { inviteCode: data.state.inviteCode, playerId: data.playerId };
-                  saveSession(next);
-                  setSession(next);
-                  setState(data.state);
-                });
-              }}>
-                <label className="field">A neved<input name="displayName" maxLength={32} autoComplete="nickname" required /></label>
-                <button className="primary" type="submit" disabled={pending}><Icon name="link" /> Párosító kód létrehozása</button>
-              </form>
-            </>
-          ) : null}
           {panel === "new" && session ? (
-            <form className="form-grid" onSubmit={(event) => {
-              event.preventDefault();
-              void run(async () => {
-                setState(await surpriseShared(session.inviteCode, session.playerId, task, placeText));
-                setTask("");
-                setPlaceText("");
-                setPanel(null);
-              });
-            }}>
-              <p className="dialog-copy">A párod a szöveget csak akkor látja, ha elfogadja. Hely nélkül is elrejtheted.</p>
-              <label className="field">Feladat<textarea value={task} maxLength={240} onChange={(event) => setTask(event.target.value)} /></label>
-              <label className="field">Hely<input value={placeText} maxLength={60} onChange={(event) => setPlaceText(event.target.value)} /></label>
-              <div className="quest-picks">
-                {SURPRISE_PLACES.map((place) => (
-                  <button key={place.key} type="button" className={placeText === place.placeName ? "quest-pick selected" : "quest-pick"} onClick={() => setPlaceText(place.placeName)}>
-                    <strong>{place.placeName}</strong>
-                  </button>
-                ))}
-              </div>
-              <button className="primary" type="submit" disabled={pending}><Icon name="heart" /> Elrejtem a páromnak</button>
-            </form>
+            <MissionForm task={task} place={placeText} pending={pending} onSubmit={sendMission}
+              onTaskChange={(value) => editDraft(setTask, value)} onPlaceChange={(value) => editDraft(setPlaceText, value)} />
           ) : null}
           {panel === "detail" && selected ? (
             <>
-              <p className="dialog-copy">{selected.sealed ? "A hely és a feladat rejtve marad, amíg ki nem bontod." : selected.body}</p>
-              <div className="detail-meta">
-                <span><Icon name="map-pin" />{selected.sealed ? "Rejtett hely" : selected.placeName || "Hely nélkül"}</span>
-                <span><Icon name="circle-check" />Te: {selected.youMarked || selected.complete ? "kész" : "még nem"}</span>
-                <span><Icon name="users" />{other?.displayName ?? "A párod"}: {selected.partnerMarked || selected.complete ? "kész" : "még nem"}</span>
-              </div>
+              <p className="dialog-copy task-copy">{selected.sealed ? "Rejtett küldetés a párodtól." : selected.body}</p>
+              {selected.placeName ? <div className="detail-meta"><span><Icon name="map-pin" />{selected.placeName}</span></div> : null}
+              {selected.accepted ? (
+                <div className="detail-meta">
+                  <span><Icon name="circle-check" />Te: {selected.youMarked ? "kész" : "még nem"}</span>
+                  <span><Icon name="users" />{other?.displayName ?? "A párod"}: {selected.partnerMarked ? "kész" : "még nem"}</span>
+                </div>
+              ) : null}
               <div className="form-actions">
-                {selected.sealed ? <button className="primary" type="button" disabled={pending} onClick={() => { if (!session) return; void run(async () => { setState(await acceptShared(session.inviteCode, session.playerId, selected.id)); setPanel(null); }); }}>Kibontom</button> : null}
-                {!selected.sealed && !selected.complete && !selected.youMarked && session ? <button className="primary" type="button" disabled={pending} onClick={() => { void run(async () => { setState(await markShared(session.inviteCode, session.playerId, selected.id)); }); }}>Kész vagyok</button> : null}
-                {!selected.sealed && selected.lat != null ? <button className="secondary" type="button" onClick={() => showOnMap(selected.id)}>Térképen</button> : null}
+                {selected.sealed ? <button className="primary" type="button" disabled={pending} onClick={() => { if (!session) return; void run(async () => { setState(await acceptShared(session.inviteCode, session.playerId, selected.id)); }); }}>Kibontom</button> : null}
+                {canMark(selected) && session ? <button className="primary" type="button" disabled={pending} onClick={() => { void run(async () => { setState(await markShared(session.inviteCode, session.playerId, selected.id)); }); }}>Kész vagyok</button> : null}
+                {selected.lat != null && selected.lng != null ? <button className="secondary" type="button" onClick={() => showOnMap(selected.id)}>Térképen</button> : null}
               </div>
             </>
           ) : null}
@@ -599,10 +582,13 @@ export function HomeClient() {
   );
 }
 
+function canMark(mission: PublicMission) {
+  return mission.accepted && !mission.sealed && !mission.complete && !mission.youMarked;
+}
+
 function MissionCard({
   mission,
   tone,
-  paired,
   pending,
   onOpen,
   onAccept,
@@ -610,7 +596,6 @@ function MissionCard({
 }: {
   mission: PublicMission;
   tone: "pink" | "amber" | "cyan";
-  paired: boolean;
   pending: boolean;
   onOpen: () => void;
   onAccept: () => void;
@@ -619,32 +604,30 @@ function MissionCard({
   const sealed = mission.sealed;
   const badge = mission.complete
     ? "Teljesítve"
-    : sealed
+    : !mission.accepted
       ? "Rejtett"
       : mission.partnerMarked && !mission.youMarked
         ? "Rád vár"
         : mission.youMarked
           ? "Párodra vár"
           : "Nyitott";
-  const canMark = paired && !sealed && !mission.complete && !mission.youMarked && (!mission.isSurprise || mission.accepted);
   return (
     <article className={"mission " + tone} id={"m-" + mission.id} onClick={() => onOpen()}>
       <div className="mission-top">
         <span className="mission-icon"><Icon name={sealed ? "heart" : mission.complete ? "circle-check" : "target"} /></span>
         <span className="mission-name">
           <strong>{sealed ? "REJTETT KÜLDETÉS" : mission.title}</strong>
-          <small>{sealed ? (mission.authorName ? mission.authorName + " hagyta" : "A párod hagyta") : mission.isSurprise ? "Elküldött küldetés" : mission.placeName}</small>
+          <small>{mission.isMine ? "Elküldött küldetés" : "A párodtól"}</small>
         </span>
         <span className="badge">{badge}</span>
       </div>
-      {mission.body && mission.body !== mission.title ? <p>{mission.body}</p> : null}
-      <div className="mission-foot">
-        <span><Icon name="map-pin" />{sealed ? "Rejtett hely" : mission.placeName || "Hely nélkül"}</span>
-        {mission.xpReward != null ? <span className="xp"><Icon name="zap" />+{mission.xpReward} XP</span> : <span className="xp"><Icon name="zap" />Rejtett</span>}
-      </div>
+      {mission.body && mission.body !== mission.title ? <p className="task-copy">{mission.body}</p> : null}
+      {!sealed ? <div className="mission-foot">
+        {mission.placeName ? <span className="task-copy"><Icon name="map-pin" />{mission.placeName}</span> : null}
+        {mission.xpReward != null ? <span className="xp"><Icon name="zap" />+{mission.xpReward} XP</span> : null}
+      </div> : null}
       {sealed ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={(event) => { event.stopPropagation(); onAccept(); }}>Kibontom</button> : null}
-      {canMark ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={(event) => { event.stopPropagation(); onMark(); }}>Kész vagyok</button> : null}
-      {!paired ? <button className="text-btn" type="button" onClick={(event) => { event.stopPropagation(); onOpen(); }}>Ezt ketten játsszátok</button> : null}
+      {canMark(mission) ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={(event) => { event.stopPropagation(); onMark(); }}>Kész vagyok</button> : null}
     </article>
   );
 }
