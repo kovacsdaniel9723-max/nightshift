@@ -151,8 +151,8 @@ export function acceptShared(code: string, playerId: string, missionId: string):
   return changeDoc(code, playerId, (doc) => acceptDoc(doc, playerId, missionId, new Date().toISOString()));
 }
 
-export function surpriseShared(code: string, playerId: string, placeKey: string, note: unknown): Promise<PublicState> {
-  return changeDoc(code, playerId, (doc) => surpriseDoc(doc, playerId, placeKey, note, crypto.randomUUID()));
+export function surpriseShared(code: string, playerId: string, task: unknown, placeName: unknown): Promise<PublicState> {
+  return changeDoc(code, playerId, (doc) => surpriseDoc(doc, playerId, task, placeName, crypto.randomUUID()));
 }
 
 export function journalShared(code: string, playerId: string, body: unknown, missionId?: string | null): Promise<PublicState> {

@@ -38,7 +38,7 @@ test("a third phone cannot join and a stranger cannot mark", () => {
 test("a surprise stays sealed for the partner until they accept it", () => {
   let doc = createDoc("Anna", "anna", "2026-12-11T20:00:00.000Z");
   doc = joinDoc(doc, "Béla", "bela", "2026-12-11T20:01:00.000Z");
-  doc = surpriseDoc(doc, "anna", "opera", "A kek sal a zsebemben.", "sur-1");
+  doc = surpriseDoc(doc, "anna", "A kek sal a zsebemben.", "Operaház", "sur-1");
   const hidden = viewDoc(doc, "bela", "abcd1234").missions.find((mission) => mission.id === "sur-1");
   assert.ok(hidden);
   assert.equal(hidden.sealed, true);
@@ -52,7 +52,16 @@ test("a surprise stays sealed for the partner until they accept it", () => {
   const visible = viewDoc(opened, "bela", "abcd1234").missions.find((mission) => mission.id === "sur-1");
   assert.equal(visible?.sealed, false);
   assert.equal(visible?.placeName, "Operaház");
+  assert.equal(visible?.lat, 47.50265);
   assert.match(visible?.body ?? "", /sal/);
+  const coffee = surpriseDoc(opened, "anna", "Hozz nekem egy kávét a Magból.", "", "sur-2");
+  const plain = viewDoc(coffee, "anna", "abcd1234").missions.find((mission) => mission.id === "sur-2");
+  assert.equal(plain?.placeName, null);
+  assert.equal(plain?.lat, null);
+  assert.match(plain?.body ?? "", /Magból/);
+  const hiddenCoffee = viewDoc(coffee, "bela", "abcd1234").missions.find((mission) => mission.id === "sur-2");
+  assert.equal(hiddenCoffee?.sealed, true);
+  assert.equal(JSON.stringify(hiddenCoffee).includes("Magból"), false);
 });
 
 test("merging two phones keeps both marks and awards XP once", () => {

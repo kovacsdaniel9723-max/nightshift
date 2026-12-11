@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { CityMap } from "@/components/city-map";
 import { Icon } from "@/components/icon";
-import { findSurprise, NIGHT_MISSIONS, SURPRISE_PLACES } from "@/lib/catalog";
+import { NIGHT_MISSIONS, SURPRISE_PLACES } from "@/lib/catalog";
 import { GameError } from "@/lib/errors";
 import {
   acceptShared,
@@ -63,9 +63,9 @@ export function HomeClient() {
   const [pending, setPending] = useState(false);
   const [copied, setCopied] = useState(false);
   const [armLeave, setArmLeave] = useState(false);
-  const [note, setNote] = useState("");
+  const [task, setTask] = useState("");
+  const [placeText, setPlaceText] = useState("");
   const [memory, setMemory] = useState("");
-  const [placeKey, setPlaceKey] = useState(SURPRISE_PLACES[0]?.key ?? "");
   const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
   const [screen, setScreen] = useState<Screen>("missions");
   const [filter, setFilter] = useState<Filter>("all");
@@ -278,8 +278,6 @@ export function HomeClient() {
       setError("A meghívó linket nem tudtam a vágólapra tenni.");
     }
   }
-
-  const chosen = findSurprise(placeKey);
 
   return (
     <>
@@ -536,30 +534,26 @@ export function HomeClient() {
               </form>
             </>
           ) : null}
-          {panel === "new" && session && chosen ? (
+          {panel === "new" && session ? (
             <form className="form-grid" onSubmit={(event) => {
               event.preventDefault();
               void run(async () => {
-                setState(await surpriseShared(session.inviteCode, session.playerId, placeKey, note));
-                setNote("");
+                setState(await surpriseShared(session.inviteCode, session.playerId, task, placeText));
+                setTask("");
+                setPlaceText("");
                 setPanel(null);
               });
             }}>
-              <p className="dialog-copy">Válassz egy budapesti helyet. A párod a részleteket csak akkor látja, ha elfogadja.</p>
+              <p className="dialog-copy">A párod a szöveget csak akkor látja, ha elfogadja. Hely nélkül is elrejtheted.</p>
+              <label className="field">Feladat<textarea value={task} maxLength={240} onChange={(event) => setTask(event.target.value)} /></label>
+              <label className="field">Hely<input value={placeText} maxLength={60} onChange={(event) => setPlaceText(event.target.value)} /></label>
               <div className="quest-picks">
                 {SURPRISE_PLACES.map((place) => (
-                  <button key={place.key} type="button" className={place.key === placeKey ? "quest-pick selected" : "quest-pick"} onClick={() => setPlaceKey(place.key)}>
+                  <button key={place.key} type="button" className={placeText === place.placeName ? "quest-pick selected" : "quest-pick"} onClick={() => setPlaceText(place.placeName)}>
                     <strong>{place.placeName}</strong>
-                    <small>{place.title} · +{place.xp} XP</small>
                   </button>
                 ))}
               </div>
-              <div className="quest-preview">
-                <strong>{chosen.title}</strong>
-                <p>{chosen.body}</p>
-                <span className="xp">+{chosen.xp} XP</span>
-              </div>
-              <label className="field">Saját mondat<textarea value={note} maxLength={180} onChange={(event) => setNote(event.target.value)} /></label>
               <button className="primary" type="submit" disabled={pending}><Icon name="heart" /> Elrejtem a páromnak</button>
             </form>
           ) : null}
@@ -567,7 +561,7 @@ export function HomeClient() {
             <>
               <p className="dialog-copy">{selected.sealed ? "A hely és a feladat rejtve marad, amíg ki nem bontod." : selected.body}</p>
               <div className="detail-meta">
-                <span><Icon name="map-pin" />{selected.sealed ? "Rejtett hely" : selected.placeName}</span>
+                <span><Icon name="map-pin" />{selected.sealed ? "Rejtett hely" : selected.placeName || "Hely nélkül"}</span>
                 <span><Icon name="circle-check" />Te: {selected.youMarked || selected.complete ? "kész" : "még nem"}</span>
                 <span><Icon name="users" />{other?.displayName ?? "A párod"}: {selected.partnerMarked || selected.complete ? "kész" : "még nem"}</span>
               </div>
@@ -643,9 +637,9 @@ function MissionCard({
         </span>
         <span className="badge">{badge}</span>
       </div>
-      {mission.body ? <p>{mission.body}</p> : null}
+      {mission.body && mission.body !== mission.title ? <p>{mission.body}</p> : null}
       <div className="mission-foot">
-        <span><Icon name="map-pin" />{sealed ? "Rejtett hely" : mission.placeName}</span>
+        <span><Icon name="map-pin" />{sealed ? "Rejtett hely" : mission.placeName || "Hely nélkül"}</span>
         {mission.xpReward != null ? <span className="xp"><Icon name="zap" />+{mission.xpReward} XP</span> : <span className="xp"><Icon name="zap" />Rejtett</span>}
       </div>
       {sealed ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={(event) => { event.stopPropagation(); onAccept(); }}>Kibontom</button> : null}

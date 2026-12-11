@@ -1,6 +1,6 @@
-import { NIGHT_MISSIONS, findSurprise } from "./catalog";
+import { NIGHT_MISSIONS, SURPRISE_PLACES } from "./catalog";
 import { GameError } from "./errors";
-import { cleanName, computeAchievements, levelFromXp, missionVisibility, readOptionalNote, shouldAward } from "./game";
+import { cleanName, cleanNote, computeAchievements, levelFromXp, missionVisibility, readOptionalNote, shouldAward } from "./game";
 import type { GameState, PublicMission } from "./types";
 
 export type PairPlayer = { id: string; name: string; at: string };
@@ -9,12 +9,12 @@ export type PairMark = { missionId: string; playerId: string };
 
 export type PairSurprise = {
   id: string;
-  placeKey: string;
+  placeKey: string | null;
   title: string;
-  placeName: string;
+  placeName: string | null;
   body: string;
-  lat: number;
-  lng: number;
+  lat: number | null;
+  lng: number | null;
   xp: number;
   authorId: string;
   acceptedAt: string | null;
@@ -101,24 +101,34 @@ export function acceptDoc(doc: PairDoc, playerId: string, missionId: string, at:
   };
 }
 
-export function surpriseDoc(doc: PairDoc, playerId: string, placeKey: string, note: unknown, id: string): PairDoc {
+function matchPlace(name: string): { key: string; lat: number; lng: number } | null {
+  const needle = name.trim().toLowerCase();
+  const known = [
+    ...SURPRISE_PLACES.map((place) => ({ key: place.key, placeName: place.placeName, lat: place.lat, lng: place.lng })),
+    ...NIGHT_MISSIONS.map((place) => ({ key: place.slug, placeName: place.placeName, lat: place.lat, lng: place.lng })),
+  ];
+  return known.find((place) => place.placeName.toLowerCase() === needle) ?? null;
+}
+
+export function surpriseDoc(doc: PairDoc, playerId: string, task: unknown, placeText: unknown, id: string): PairDoc {
   if (!doc.players.some((player) => player.id === playerId)) throw new GameError(401, "Ismeretlen munkamenet.");
-  const place = findSurprise(placeKey);
-  if (!place) throw new GameError(400, "Válassz egy budapesti helyet.");
-  const extra = readOptionalNote(note, 180);
-  if (!extra.ok) throw new GameError(400, "Ezt a szöveget nem tudom eltenni.");
+  const body = cleanNote(task, 240);
+  if (!body) throw new GameError(400, "Írd be a feladatot.");
+  const placeRaw = readOptionalNote(placeText, 60);
+  if (!placeRaw.ok) throw new GameError(400, "A hely túl hosszú.");
   const open = doc.surprises.filter((mission) => !mission.acceptedAt).length;
   if (open >= 8) throw new GameError(409, "Egyszerre nyolc rejtett meglepetés lehet.");
-  const body = extra.value ? place.body + " " + extra.value : place.body;
+  const matched = placeRaw.value ? matchPlace(placeRaw.value) : null;
+  const title = body.length <= 48 ? body : body.slice(0, 45).trimEnd() + "…";
   const surprise: PairSurprise = {
     id,
-    placeKey: place.key,
-    title: place.title,
-    placeName: place.placeName,
+    placeKey: matched?.key ?? null,
+    title,
+    placeName: placeRaw.value,
     body,
-    lat: place.lat,
-    lng: place.lng,
-    xp: place.xp,
+    lat: matched?.lat ?? null,
+    lng: matched?.lng ?? null,
+    xp: 40,
     authorId: playerId,
     acceptedAt: null,
   };
