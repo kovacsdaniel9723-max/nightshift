@@ -2,24 +2,26 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { NIGHT_MISSIONS, SURPRISE_PLACES } from "@/lib/catalog";
+import { GameError } from "@/lib/errors";
+import { acceptShared, createSharedPair, joinSharedPair, journalShared, loadShared, markShared, parsePairCode, surpriseShared } from "@/lib/remote-store";
+import { BASE_PATH, SITE_URL } from "@/lib/site";
 import type { PublicMission, PublicState } from "@/lib/types";
 import { CityMap } from "@/components/city-map";
 
 const SESSION_KEY = "nightshift.session.v1";
 
 type Session = { inviteCode: string; playerId: string };
-
-type Created = { playerId: string; state: PublicState };
+type InstallPrompt = Event & { prompt: () => Promise<void> };
 
 function loadSession(): Session | null {
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as Partial<Session>;
-    if (typeof data.inviteCode !== "string" || typeof data.playerId !== "string") return null;
-    if (!/^[A-Z0-9]{8}$/.test(data.inviteCode)) return null;
+    const inviteCode = parsePairCode(data.inviteCode);
+    if (!inviteCode || typeof data.playerId !== "string") return null;
     if (!/^[0-9a-f-]{36}$/.test(data.playerId)) return null;
-    return { inviteCode: data.inviteCode, playerId: data.playerId };
+    return { inviteCode, playerId: data.playerId };
   } catch {
     return null;
   }
@@ -27,37 +29,6 @@ function loadSession(): Session | null {
 
 function saveSession(session: Session) {
   localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-}
-
-async function api(path: string, options: { method?: string; body?: unknown; session?: Session | null }) {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) headers["content-type"] = "application/json";
-  if (options.session) {
-    headers["x-nightshift-code"] = options.session.inviteCode;
-    headers["x-nightshift-player"] = options.session.playerId;
-  }
-  const response = await fetch(path, {
-    method: options.method ?? (options.body !== undefined ? "POST" : "GET"),
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let data: { error?: unknown } = {};
-  if (text) {
-    try {
-      data = JSON.parse(text) as { error?: unknown };
-    } catch {
-      data = {};
-    }
-  }
-  if (!response.ok) {
-    const message = typeof data.error === "string" ? data.error : "Váratlan hiba.";
-    const error = new Error(message) as Error & { status?: number };
-    error.status = response.status;
-    throw error;
-  }
-  return data as Created | PublicState;
 }
 
 function formatWhen(iso: string): string {
@@ -72,16 +43,23 @@ function formatWhen(iso: string): string {
   }).format(date);
 }
 
-function SampleBanner({ show }: { show: boolean }) {
-  if (!show) return null;
+function InstallLink({ prompt }: { prompt: InstallPrompt | null }) {
   return (
-    <p className="ns-sample" role="status">
-      Mintaadatok. Ezen a gépen nincs éles adatbázis, a pár csak ebben az előnézetben él.
-    </p>
+    <a
+      className="ns-btn ghost ns-install"
+      href={SITE_URL}
+      onClick={(event) => {
+        if (!prompt) return;
+        event.preventDefault();
+        void prompt.prompt();
+      }}
+    >
+      mobil app letöltése
+    </a>
   );
 }
 
-export function HomeClient({ sample }: { sample: boolean }) {
+export function HomeClient() {
   const [session, setSession] = useState<Session | null>(null);
   const [state, setState] = useState<PublicState | null>(null);
   const [error, setError] = useState("");
@@ -91,20 +69,29 @@ export function HomeClient({ sample }: { sample: boolean }) {
   const [note, setNote] = useState("");
   const [memory, setMemory] = useState("");
   const [placeKey, setPlaceKey] = useState(SURPRISE_PLACES[0]?.key ?? "");
+  const [installPrompt, setInstallPrompt] = useState<InstallPrompt | null>(null);
   const lock = useRef(false);
 
   useEffect(() => {
+    const onPrompt = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPrompt);
+    };
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register(BASE_PATH + "/sw.js", { scope: BASE_PATH + "/" });
+    }
     const saved = loadSession();
-    if (!saved) return;
+    if (!saved) return () => window.removeEventListener("beforeinstallprompt", onPrompt);
     setSession(saved);
     let cancel = false;
-    api("/api/state", { session: saved })
+    loadShared(saved.inviteCode, saved.playerId)
       .then((next) => {
-        if (!cancel) setState(next as PublicState);
+        if (!cancel) setState(next);
       })
       .catch((reason: Error & { status?: number }) => {
         if (cancel) return;
-        if (reason.status === 401) {
+        if (reason instanceof GameError && reason.status === 401) {
           localStorage.removeItem(SESSION_KEY);
           setSession(null);
         } else {
@@ -113,8 +100,27 @@ export function HomeClient({ sample }: { sample: boolean }) {
       });
     return () => {
       cancel = true;
+      window.removeEventListener("beforeinstallprompt", onPrompt);
     };
   }, []);
+
+  useEffect(() => {
+    if (!session) return;
+    let cancel = false;
+    const tick = () => {
+      if (cancel || lock.current || document.hidden) return;
+      void loadShared(session.inviteCode, session.playerId)
+        .then((next) => {
+          if (!cancel) setState(next);
+        })
+        .catch(() => undefined);
+    };
+    const timer = window.setInterval(tick, 8000);
+    return () => {
+      cancel = true;
+      window.clearInterval(timer);
+    };
+  }, [session]);
 
   async function run(action: () => Promise<void>): Promise<boolean> {
     if (lock.current) return false;
@@ -137,10 +143,7 @@ export function HomeClient({ sample }: { sample: boolean }) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     await run(async () => {
-      const data = (await api("/api/pairs", {
-        method: "POST",
-        body: { displayName: String(form.get("displayName") ?? "") },
-      })) as Created;
+      const data = await createSharedPair(String(form.get("displayName") ?? ""));
       const next = { inviteCode: data.state.inviteCode, playerId: data.playerId };
       saveSession(next);
       setSession(next);
@@ -152,13 +155,7 @@ export function HomeClient({ sample }: { sample: boolean }) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     await run(async () => {
-      const data = (await api("/api/pairs/join", {
-        method: "POST",
-        body: {
-          inviteCode: String(form.get("inviteCode") ?? ""),
-          displayName: String(form.get("displayName") ?? ""),
-        },
-      })) as Created;
+      const data = await joinSharedPair(String(form.get("inviteCode") ?? ""), String(form.get("displayName") ?? ""));
       const next = { inviteCode: data.state.inviteCode, playerId: data.playerId };
       saveSession(next);
       setSession(next);
@@ -166,11 +163,10 @@ export function HomeClient({ sample }: { sample: boolean }) {
     });
   }
 
-  async function refresh(path: string, body?: unknown): Promise<boolean> {
+  async function refresh(action: () => Promise<PublicState>): Promise<boolean> {
     if (!session) return false;
     return run(async () => {
-      const next = (await api(path, { method: "POST", body, session })) as PublicState;
-      setState(next);
+      setState(await action());
     });
   }
 
@@ -179,7 +175,7 @@ export function HomeClient({ sample }: { sample: boolean }) {
       <main className="ns-app">
         <p className="ns-eyebrow">Budapest</p>
         <p className="ns-brand">Nightshift</p>
-        <SampleBanner show={sample} />
+        <InstallLink prompt={installPrompt} />
         <p>Nyitom az éjszakát…</p>
         {error ? <p className="ns-alert" role="alert">{error}</p> : null}
       </main>
@@ -200,18 +196,19 @@ export function HomeClient({ sample }: { sample: boolean }) {
         onNote={setNote}
         onMemory={setMemory}
         onPlace={setPlaceKey}
-        onMark={(id) => void refresh("/api/missions/" + id + "/mark", {})}
-        onAccept={(id) => void refresh("/api/missions/" + id + "/accept", {})}
+        onMark={(id) => void refresh(() => markShared(session.inviteCode, session.playerId, id))}
+        onAccept={(id) => void refresh(() => acceptShared(session.inviteCode, session.playerId, id))}
         onSurprise={() => {
-          void refresh("/api/surprises", { placeKey, note }).then((ok) => {
+          void refresh(() => surpriseShared(session.inviteCode, session.playerId, placeKey, note)).then((ok) => {
             if (ok) setNote("");
           });
         }}
         onJournal={() => {
-          void refresh("/api/journal", { body: memory }).then((ok) => {
+          void refresh(() => journalShared(session.inviteCode, session.playerId, memory)).then((ok) => {
             if (ok) setMemory("");
           });
         }}
+        installPrompt={installPrompt}
         onCopy={() => {
           void navigator.clipboard.writeText(state.inviteCode).then(
             () => {
@@ -242,7 +239,7 @@ export function HomeClient({ sample }: { sample: boolean }) {
         <h1 className="ns-brand">Nightshift</h1>
         <p className="ns-lead">Két telefon, egy éjszaka.</p>
       </header>
-      <SampleBanner show={sample} />
+      <InstallLink prompt={installPrompt} />
       {error ? <p className="ns-alert" role="alert">{error}</p> : null}
       <CityMap
         pins={NIGHT_MISSIONS.map((mission) => ({
@@ -318,6 +315,7 @@ function Dashboard(props: {
   onJournal: () => void;
   onCopy: () => void;
   onLeave: () => void;
+  installPrompt: InstallPrompt | null;
 }) {
   const { state } = props;
   const you = state.players.find((player) => player.isYou);
@@ -335,7 +333,7 @@ function Dashboard(props: {
         <h1>{names}</h1>
         <p className="ns-lead">Közös szint {state.level} · {state.levelName}</p>
       </header>
-      <SampleBanner show={state.sample} />
+      <InstallLink prompt={props.installPrompt} />
       {props.error ? <p className="ns-alert" role="alert">{props.error}</p> : null}
       <section className="ns-card">
         <div className="ns-codebar">

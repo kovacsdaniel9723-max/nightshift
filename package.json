@@ -5,7 +5,7 @@
     "dev": "next dev --hostname 127.0.0.1 --port 3847",
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start --hostname 127.0.0.1 --port 3847",
-    "test": "tsx --test tests/game.test.ts tests/store.test.ts"
+    "test": "tsx --test tests/game.test.ts tests/store.test.ts tests/pair-doc.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.14",

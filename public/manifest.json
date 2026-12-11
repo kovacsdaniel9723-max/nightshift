@@ -1,0 +1,25 @@
+{
+  "name": "Nightshift Budapest",
+  "short_name": "Nightshift",
+  "description": "Közös éjszakai kaland két telefonra, Budapesten.",
+  "start_url": "/nightshift/",
+  "scope": "/nightshift/",
+  "display": "standalone",
+  "background_color": "#100c16",
+  "theme_color": "#100c16",
+  "lang": "hu",
+  "icons": [
+    {
+      "src": "/nightshift/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/nightshift/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

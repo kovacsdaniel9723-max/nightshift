@@ -30,6 +30,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="hu" className={sans.variable + " " + display.variable}>
+      <head>
+        <link rel="manifest" href="/nightshift/manifest.json" />
+        <link rel="apple-touch-icon" href="/nightshift/icon-192.png" />
+      </head>
       <body>{children}</body>
     </html>
   );
