@@ -5,8 +5,8 @@
   "start_url": "/nightshift/",
   "scope": "/nightshift/",
   "display": "standalone",
-  "background_color": "#100c16",
-  "theme_color": "#100c16",
+  "background_color": "#101019",
+  "theme_color": "#101019",
   "lang": "hu",
   "icons": [
     {

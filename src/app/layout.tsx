@@ -1,30 +1,34 @@
 import type { Metadata, Viewport } from "next";
-import { Fraunces, Outfit } from "next/font/google";
+import { Barlow_Condensed, DM_Sans } from "next/font/google";
 import "./globals.css";
 
-const sans = Outfit({
+const sans = DM_Sans({
   subsets: ["latin", "latin-ext"],
-  variable: "--font-sans",
+  weight: ["400", "500", "600", "700", "800"],
+  variable: "--font-body",
   display: "swap",
 });
 
-const display = Fraunces({
+const display = Barlow_Condensed({
   subsets: ["latin", "latin-ext"],
+  weight: ["600", "700", "800", "900"],
+  style: ["normal", "italic"],
   variable: "--font-display",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Nightshift Budapest",
-  description: "Közös éjszakai kaland két telefonra, Budapesten.",
-  applicationName: "Nightshift Budapest",
+  title: "Nightshift Budapest — Küldetések",
+  description: "Budapesti küldetések két telefon között.",
+  applicationName: "Nightshift",
   appleWebApp: { capable: true, title: "Nightshift", statusBarStyle: "black-translucent" },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#100c16",
+  viewportFit: "cover",
+  themeColor: "#101019",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
