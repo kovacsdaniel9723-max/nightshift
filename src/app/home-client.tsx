@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { CityMap } from "@/components/city-map";
 import { Icon } from "@/components/icon";
-import { NIGHT_MISSIONS, SURPRISE_PLACES } from "@/lib/catalog";
+import { findSurprise, NIGHT_MISSIONS, SURPRISE_PLACES } from "@/lib/catalog";
 import { GameError } from "@/lib/errors";
 import {
   acceptShared,
@@ -186,8 +186,10 @@ export function HomeClient() {
   });
 
   function openNew() {
-    setPanel(session ? "new" : "pair");
+    setPanel("new");
   }
+
+  const chosen = findSurprise(placeKey);
 
   return (
     <>
@@ -389,7 +391,26 @@ export function HomeClient() {
               </div>
             </>
           ) : null}
-          {panel === "new" && session ? (
+          {panel === "new" && !session ? (
+            <>
+              <p className="dialog-copy">Egy rejtett küldetést a párod kap meg. Előbb kösd össze a két telefont.</p>
+              <form className="form-grid" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                const name = String(new FormData(event.currentTarget).get("displayName") ?? "");
+                void run(async () => {
+                  const data = await createSharedPair(name);
+                  const next = { inviteCode: data.state.inviteCode, playerId: data.playerId };
+                  saveSession(next);
+                  setSession(next);
+                  setState(data.state);
+                });
+              }}>
+                <label className="field">A neved<input name="displayName" maxLength={32} autoComplete="nickname" required /></label>
+                <button className="primary" type="submit" disabled={pending}><Icon name="link" /> Párosító kód létrehozása</button>
+              </form>
+            </>
+          ) : null}
+          {panel === "new" && session && chosen ? (
             <form className="form-grid" onSubmit={(event) => {
               event.preventDefault();
               void run(async () => {
@@ -398,14 +419,22 @@ export function HomeClient() {
                 setPanel(null);
               });
             }}>
-              <p className="dialog-copy">A küldetést a párosított telefon kapja meg. A tartalma rejtve marad, amíg el nem fogadja.</p>
-              <label className="field">Hely
-                <select value={placeKey} onChange={(event) => setPlaceKey(event.target.value)}>
-                  {SURPRISE_PLACES.map((place) => <option key={place.key} value={place.key}>{place.placeName}</option>)}
-                </select>
-              </label>
-              <label className="field">Feladat<textarea value={note} maxLength={180} onChange={(event) => setNote(event.target.value)} /></label>
-              <button className="primary" type="submit" disabled={pending}><Icon name="plus" /> Küldés</button>
+              <p className="dialog-copy">Válassz egy budapesti helyet. A párod a részleteket csak akkor látja, ha elfogadja.</p>
+              <div className="quest-picks">
+                {SURPRISE_PLACES.map((place) => (
+                  <button key={place.key} type="button" className={place.key === placeKey ? "quest-pick selected" : "quest-pick"} onClick={() => setPlaceKey(place.key)}>
+                    <strong>{place.placeName}</strong>
+                    <small>{place.title} · +{place.xp} XP</small>
+                  </button>
+                ))}
+              </div>
+              <div className="quest-preview">
+                <strong>{chosen.title}</strong>
+                <p>{chosen.body}</p>
+                <span className="xp">+{chosen.xp} XP</span>
+              </div>
+              <label className="field">Saját mondat<textarea value={note} maxLength={180} onChange={(event) => setNote(event.target.value)} /></label>
+              <button className="primary" type="submit" disabled={pending}><Icon name="heart" /> Elrejtem a páromnak</button>
             </form>
           ) : null}
           <p className="form-error" role="alert">{error}</p>
@@ -435,7 +464,15 @@ function MissionCard({
   onMark: () => void;
 }) {
   const sealed = mission.sealed;
-  const badge = mission.complete ? "Teljesítve" : mission.youMarked || mission.partnerMarked ? "Folyamatban" : sealed ? "Új" : "Új";
+  const badge = mission.complete
+    ? "Teljesítve"
+    : sealed
+      ? "Rejtett"
+      : mission.partnerMarked && !mission.youMarked
+        ? "Rád vár"
+        : mission.youMarked
+          ? "Párodra vár"
+          : "Nyitott";
   const canMark = paired && !sealed && !mission.complete && !mission.youMarked && (!mission.isSurprise || mission.accepted);
   return (
     <article className={"mission " + tone} id={"m-" + mission.id}>
@@ -452,9 +489,9 @@ function MissionCard({
         <span><Icon name="map-pin" />{sealed ? "Rejtett hely" : mission.placeName}</span>
         {mission.xpReward != null ? <span className="xp"><Icon name="zap" />+{mission.xpReward} XP</span> : <span className="xp"><Icon name="zap" />Rejtett</span>}
       </div>
-      {sealed ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={onAccept}>Elfogadom</button> : null}
-      {canMark ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={onMark}>Megcsináltam</button> : null}
-      {!paired ? <button className="text-btn" type="button" onClick={onOpen}>Párosítás kell hozzá</button> : null}
+      {sealed ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={onAccept}>Kibontom</button> : null}
+      {canMark ? <button className="primary" type="button" style={{ marginTop: 10 }} disabled={pending} onClick={onMark}>Kész vagyok</button> : null}
+      {!paired ? <button className="text-btn" type="button" onClick={onOpen}>Ezt ketten játsszátok</button> : null}
     </article>
   );
 }
